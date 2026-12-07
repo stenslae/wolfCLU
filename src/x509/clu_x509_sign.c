@@ -1410,15 +1410,24 @@ int wolfCLU_CertSign(WOLFCLU_CERT_SIGN* csign, WOLFSSL_X509* x509)
     /* ML-DSA: wolfSSL_X509_sign() itself resolves the ML-DSA level/sig type
      * from the WOLFSSL_EVP_PKEY and ignores `md`. */
     else if (ret == WOLFCLU_SUCCESS && csign->keyType == ML_DSA_87k) {
-        if (wolfSSL_X509_sign(x509, csign->caKey.pkey, md) <= 0) {
+        if (wolfSSL_X509_check_private_key(csign->ca, csign->caKey.pkey) !=
+                WOLFSSL_SUCCESS) {
+            wolfCLU_LogError("Private key does not match with CA");
+            ret = WOLFCLU_FATAL_ERROR;
+        }
+
+        if (ret == WOLFCLU_SUCCESS &&
+                wolfSSL_X509_sign(x509, csign->caKey.pkey, md) <= 0) {
             wolfCLU_LogError("Error signing certificate");
             ret = WOLFCLU_FATAL_ERROR;
         }
     }
 #endif
-    /* @TODO else case here could get the tbs buffer or just the der of the
-     * x509 struct and use a different method for signing and creating the
-     * certificate */
+    else if (ret == WOLFCLU_SUCCESS) {
+        /* never write out a certificate that was not signed */
+        wolfCLU_LogError("Unsupported key type for CA signing");
+        ret = WOLFCLU_FATAL_ERROR;
+    }
 
     /* check if unique subject name is required */
     if (ret == WOLFCLU_SUCCESS && csign->unique == 1) {
