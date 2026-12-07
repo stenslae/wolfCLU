@@ -86,6 +86,21 @@ WOLFCLU_CERT_SIGN* wolfCLU_CertSignNew(void)
 }
 
 
+/* returns 1 if keyType is a CA key type held as a WOLFSSL_EVP_PKEY */
+static int wolfCLU_CertSignKeyIsPkey(int keyType)
+{
+    switch (keyType) {
+        case RSAk:
+        case ECDSAk:
+    #ifdef HAVE_DILITHIUM
+        case ML_DSA_LEVEL5k:
+    #endif
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 int wolfCLU_CertSignFree(WOLFCLU_CERT_SIGN* csign)
 {
     int ret = WOLFCLU_SUCCESS;
@@ -123,11 +138,7 @@ int wolfCLU_CertSignFree(WOLFCLU_CERT_SIGN* csign)
         }
         wolfSSL_BIO_free(csign->randFile);
         wolfSSL_X509_free(csign->ca);
-        if (csign->keyType == RSAk || csign->keyType == ECDSAk
-        #ifdef HAVE_DILITHIUM
-                || csign->keyType == ML_DSA_87k
-        #endif
-        ) {
+        if (wolfCLU_CertSignKeyIsPkey(csign->keyType)) {
             wolfSSL_EVP_PKEY_free(csign->caKey.pkey);
         }
         XFREE(csign, HEAP_HINT, DYNAMIC_TYPE_CERT);
@@ -203,22 +214,16 @@ void wolfCLU_CertSignSetCA(WOLFCLU_CERT_SIGN* csign, WOLFSSL_X509* ca,
         }
 
         if (key != NULL) {
-            switch (keyType) {
-                case RSAk:
-                case ECDSAk:
-            #ifdef HAVE_DILITHIUM
-                case ML_DSA_87k:
-            #endif
-                    if (wolfSSL_EVP_PKEY_up_ref((WOLFSSL_EVP_PKEY*)key)
-                            == WOLFSSL_SUCCESS) {
-                        wolfSSL_EVP_PKEY_free(csign->caKey.pkey);
-                        csign->caKey.pkey = (WOLFSSL_EVP_PKEY*)key;
-                    }
-                    break;
-
-                default:
-                    WOLFCLU_LOG(WOLFCLU_E0,
-                            "keytype needs added to wolfCLU_CertSignSetCA");
+            if (wolfCLU_CertSignKeyIsPkey(keyType)) {
+                if (wolfSSL_EVP_PKEY_up_ref((WOLFSSL_EVP_PKEY*)key)
+                        == WOLFSSL_SUCCESS) {
+                    wolfSSL_EVP_PKEY_free(csign->caKey.pkey);
+                    csign->caKey.pkey = (WOLFSSL_EVP_PKEY*)key;
+                }
+            }
+            else {
+                WOLFCLU_LOG(WOLFCLU_E0,
+                        "keytype needs added to wolfCLU_CertSignSetCA");
             }
             csign->keyType = keyType;
         }
@@ -1392,8 +1397,9 @@ int wolfCLU_CertSign(WOLFCLU_CERT_SIGN* csign, WOLFSSL_X509* x509)
     }
 
     /* sign the certificate */
-    if (ret == WOLFCLU_SUCCESS &&
-            (csign->keyType == RSAk || csign->keyType == ECDSAk)) {
+    if (ret == WOLFCLU_SUCCESS && wolfCLU_CertSignKeyIsPkey(csign->keyType)) {
+        /* for ML-DSA, wolfSSL_X509_sign() picks the signature algorithm from
+         * the key and ignores md */
         if (wolfSSL_X509_check_private_key(csign->ca, csign->caKey.pkey) !=
                 WOLFSSL_SUCCESS) {
             wolfCLU_LogError("Private key does not match with CA");
@@ -1406,26 +1412,15 @@ int wolfCLU_CertSign(WOLFCLU_CERT_SIGN* csign, WOLFSSL_X509* x509)
             ret = WOLFCLU_FATAL_ERROR;
         }
     }
-#ifdef HAVE_DILITHIUM
-    /* ML-DSA: wolfSSL_X509_sign() itself resolves the ML-DSA level/sig type
-     * from the WOLFSSL_EVP_PKEY and ignores `md`. */
-    else if (ret == WOLFCLU_SUCCESS && csign->keyType == ML_DSA_87k) {
-        if (wolfSSL_X509_check_private_key(csign->ca, csign->caKey.pkey) !=
-                WOLFSSL_SUCCESS) {
-            wolfCLU_LogError("Private key does not match with CA");
-            ret = WOLFCLU_FATAL_ERROR;
-        }
-
-        if (ret == WOLFCLU_SUCCESS &&
-                wolfSSL_X509_sign(x509, csign->caKey.pkey, md) <= 0) {
-            wolfCLU_LogError("Error signing certificate");
-            ret = WOLFCLU_FATAL_ERROR;
-        }
-    }
-#endif
     else if (ret == WOLFCLU_SUCCESS) {
-        /* never write out a certificate that was not signed */
-        wolfCLU_LogError("Unsupported key type for CA signing");
+        /* never write out a certificate that was not signed; keyType is
+         * only set once a CA key has been given */
+        if (csign->keyType == 0) {
+            wolfCLU_LogError("No CA private key set for signing");
+        }
+        else {
+            wolfCLU_LogError("Unsupported key type for CA signing");
+        }
         ret = WOLFCLU_FATAL_ERROR;
     }
 

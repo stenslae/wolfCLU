@@ -1064,12 +1064,10 @@ int wolfCLU_GetTypeFromPKEY(WOLFSSL_EVP_PKEY* key)
 
 #ifdef HAVE_DILITHIUM
         case EVP_PKEY_DILITHIUM:
-            /* wolfCLU's CA-signing path only uses this as an opaque marker
-             * (to route into the generic wolfSSL_X509_sign() path, which
-             * itself resolves the correct ML-DSA level/signature type from
-             * the WOLFSSL_EVP_PKEY object); the specific level chosen here
-             * doesn't matter. */
-            keyType = ML_DSA_87k;
+            /* one marker for every ML-DSA level: signing takes the level
+             * from the key. ML_DSA_LEVEL5k is the spelling every wolfSSL
+             * release with ML-DSA has. */
+            keyType = ML_DSA_LEVEL5k;
             break;
 #endif
     }
