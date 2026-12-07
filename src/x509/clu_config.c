@@ -1074,4 +1074,87 @@ int wolfCLU_GetTypeFromPKEY(WOLFSSL_EVP_PKEY* key)
     return keyType;
 }
 
+
+int wolfCLU_PKeyAddMlDsaPub(WOLFSSL_EVP_PKEY** pkey)
+{
+    int ret = WOLFCLU_SUCCESS;
+#ifdef WOLFCLU_HAVE_MLDSA_DERIVE_PUB
+    wc_MlDsaKey* key = NULL;
+    WOLFSSL_EVP_PKEY* full = NULL;
+    const unsigned char* p;
+    byte*  der = NULL;
+    byte*  out = NULL;
+    int    derSz = 0;
+    int    outSz = ML_DSA_LEVEL5_BOTH_KEY_DER_SIZE;
+    word32 idx = 0;
+
+    if (pkey == NULL || *pkey == NULL ||
+            wolfSSL_EVP_PKEY_base_id(*pkey) != EVP_PKEY_DILITHIUM) {
+        return WOLFCLU_SUCCESS;
+    }
+
+    derSz = wolfSSL_i2d_PrivateKey(*pkey, &der);
+    if (derSz <= 0) {
+        ret = WOLFCLU_FATAL_ERROR;
+    }
+
+    if (ret == WOLFCLU_SUCCESS) {
+        key = (wc_MlDsaKey*)XMALLOC(sizeof(wc_MlDsaKey), HEAP_HINT,
+                DYNAMIC_TYPE_TMP_BUFFER);
+        out = (byte*)XMALLOC(outSz, HEAP_HINT, DYNAMIC_TYPE_TMP_BUFFER);
+        if (key == NULL || out == NULL ||
+                wc_MlDsaKey_Init(key, HEAP_HINT, INVALID_DEVID) != 0) {
+            XFREE(key, HEAP_HINT, DYNAMIC_TYPE_TMP_BUFFER);
+            key = NULL;
+            ret = WOLFCLU_FATAL_ERROR;
+        }
+    }
+
+    /* genkey writes the private key without its public key. Deriving it
+     * also checks a public key the encoding did carry. */
+    if (ret == WOLFCLU_SUCCESS &&
+            (wc_MlDsaKey_PrivateKeyDecode(key, der, (word32)derSz, &idx) != 0 ||
+             wc_MlDsaKey_MakePublicKey(key) != 0)) {
+        wolfCLU_LogError("Unable to derive the ML-DSA public key");
+        ret = WOLFCLU_FATAL_ERROR;
+    }
+
+    if (ret == WOLFCLU_SUCCESS) {
+        outSz = wc_MlDsaKey_KeyToDer(key, out, (word32)outSz);
+        if (outSz <= 0) {
+            ret = WOLFCLU_FATAL_ERROR;
+        }
+    }
+
+    if (ret == WOLFCLU_SUCCESS) {
+        p = out;
+        full = wolfSSL_d2i_PrivateKey(EVP_PKEY_DILITHIUM, NULL, &p, outSz);
+        if (full == NULL) {
+            ret = WOLFCLU_FATAL_ERROR;
+        }
+    }
+
+    if (ret == WOLFCLU_SUCCESS) {
+        wolfSSL_EVP_PKEY_free(*pkey);
+        *pkey = full;
+    }
+
+    if (key != NULL) {
+        wc_MlDsaKey_Free(key);
+        XFREE(key, HEAP_HINT, DYNAMIC_TYPE_TMP_BUFFER);
+    }
+    if (out != NULL) {
+        wolfCLU_ForceZero(out, ML_DSA_LEVEL5_BOTH_KEY_DER_SIZE);
+        XFREE(out, HEAP_HINT, DYNAMIC_TYPE_TMP_BUFFER);
+    }
+    if (der != NULL) {
+        wolfCLU_ForceZero(der, (unsigned int)derSz);
+        XFREE(der, HEAP_HINT, DYNAMIC_TYPE_OPENSSL);
+    }
+#else
+    (void)pkey;
+#endif
+    return ret;
+}
+
 #endif /* !WOLFCLU_NO_FILESYSTEM */

@@ -145,6 +145,17 @@ AC_CHECK_FUNC([wc_EncodeObjectId],
     [],
     [AM_CFLAGS="$AM_CFLAGS -DNO_WC_ENCODE_OBJECT_ID"])
 
+# wc_MlDsaKey_MakePublicKey derives the public key of an ML-DSA private key.
+# Its declaration is ML-DSA config-gated, so probe through the real header.
+AC_MSG_CHECKING([for wc_MlDsaKey_MakePublicKey])
+AC_LINK_IFELSE(
+  [AC_LANG_PROGRAM([[#include <wolfssl/options.h>
+#include <wolfssl/wolfcrypt/wc_mldsa.h>]],
+                   [[(void)wc_MlDsaKey_MakePublicKey(NULL);]])],
+  [AM_CFLAGS="$AM_CFLAGS -DWOLFCLU_HAVE_MLDSA_DERIVE_PUB"
+   AC_MSG_RESULT([yes])],
+  [AC_MSG_RESULT([no])])
+
 
 ###############################################
 #                                             #

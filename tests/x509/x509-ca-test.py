@@ -942,6 +942,61 @@ class TestCAMlDsa(unittest.TestCase):
         r = run_wolfssl("verify", "-CAfile", self.ca_cert, out)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    @staticmethod
+    def _can_derive_pub():
+        """True if this build derives ML-DSA public keys (configure probe)."""
+        config_log = os.path.join(".", "config.log")
+        if not os.path.isfile(config_log):
+            return False
+        with open(config_log, "r") as f:
+            return "-DWOLFCLU_HAVE_MLDSA_DERIVE_PUB" in f.read()
+
+    def _genkey(self, base, level):
+        self.addCleanup(_cleanup, base + ".priv", base + ".pub")
+        r = run_wolfssl("genkey", "ml-dsa", "-level", level, "-out", base,
+                        "-output", "keypair", "-outform", "PEM")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return base + ".priv"
+
+    def test_genkey_mldsa_ca_sign(self):
+        """genkey keys can make and use an ML-DSA CA when the public key
+        can be derived; otherwise req refuses them and writes nothing."""
+        ca_key = self._genkey(_tmp("tmp_mldsa_gen_ca"), "5")
+        srv_key = self._genkey(_tmp("tmp_mldsa_gen_srv"), "2")
+        ca_cert = _tmp("tmp_mldsa_gen_ca_cert.pem")
+        csr = _tmp("tmp_mldsa_gen_srv.csr")
+        out = _tmp("tmp_mldsa_gen_srv_cert.pem")
+        self.addCleanup(_cleanup, ca_cert, csr, out)
+
+        r = run_wolfssl("req", "-new", "-x509", "-key", ca_key,
+                        "-subj", "O=wolfCLU-Test/C=US/CN=MLDSA-Gen-CA",
+                        "-days", "30", "-out", ca_cert)
+        if not self._can_derive_pub():
+            self.assertNotEqual(r.returncode, 0,
+                                "a key without its public key must fail")
+            self.assertFalse(os.path.exists(ca_cert),
+                             "no certificate may be written on failure")
+            return
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        r = run_wolfssl("req", "-new", "-key", srv_key,
+                        "-subj", "O=wolfCLU-Test/C=US/CN=mldsa-gen-server",
+                        "-out", csr)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        r = run_wolfssl("ca", "-in", csr, "-keyfile", ca_key,
+                        "-cert", ca_cert, "-out", out, "-days", "30")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        r = run_wolfssl("x509", "-in", out, "-text", "-noout")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("MLDSA-Gen-CA", r.stdout)
+        self.assertIn("Signature Algorithm: ML-DSA 87", r.stdout)
+        self.assertIn("ML-DSA 44 Public-Key", r.stdout)
+
+        r = run_wolfssl("verify", "-CAfile", ca_cert, out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_mldsa87_ca_sign(self):
         """A level 5 CA key signs with ML-DSA 87."""
         key = _tmp("tmp_mldsa87_key.pem")

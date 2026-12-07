@@ -1803,6 +1803,11 @@ WOLFCLU_CERT_SIGN* wolfCLU_readSignConfig(char* config, char* sect)
             else {
                 caKey = wolfSSL_PEM_read_bio_PrivateKey(in, NULL, NULL, NULL);
                 wolfSSL_BIO_free(in);
+                if (caKey != NULL &&
+                        wolfCLU_PKeyAddMlDsaPub(&caKey) != WOLFCLU_SUCCESS) {
+                    wolfSSL_EVP_PKEY_free(caKey);
+                    caKey = NULL;
+                }
             }
         }
     }
